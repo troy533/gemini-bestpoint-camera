@@ -1,263 +1,444 @@
 import SwiftUI
 import UIKit
 
-struct FrameNorm {
-    var x: CGFloat
-    var y: CGFloat
-    var w: CGFloat
-    var h: CGFloat
-}
-
 struct ContentView: View {
     @StateObject private var camera = CameraManager()
-    @State private var frame = FrameNorm(x: 0.30, y: 0.32, w: 0.40, h: 0.30)
-    @State private var zoom: CGFloat = 1.0
+
     @State private var apiKey: String = UserDefaults.standard.string(forKey: "geminiApiKey") ?? ""
     @State private var model: String = UserDefaults.standard.string(forKey: "geminiModel") ?? "gemini-3.8-flash"
-    @State private var analyzing = false
+
+    @State private var showGrid = true
+    @State private var showHorizon = false
+    @State private var torchOn = false
+    @State private var zoom: CGFloat = 1.0
+
+    enum ScanPhase: Equatable { case idle, scanning, guiding, framing, ready }
+    @State private var phase: ScanPhase = .idle
+    @State private var guide: ShotGuide?
+    @State private var subjectName = ""
+    @State private var moveHint = ""
+    @State private var scanToken = UUID()
+
     @State private var error: String?
     @State private var showSettings = false
-    @State private var captured: UIImage?
-    @State private var showPreview = false
+    @State private var editorImage: UIImage?
+    @State private var showEditor = false
+    @State private var lastPhoto: UIImage?
+
+    private let yellow = Color(red: 1.0, green: 0.78, blue: 0.10)
+    private let green = Color(red: 0.30, green: 0.86, blue: 0.45)
 
     var body: some View {
-        GeometryReader { geo in
-            let W = geo.size.width
-            let H = geo.size.height
-            let px = frame.x * W
-            let py = frame.y * H
-            let pw = frame.w * W
-            let ph = frame.h * H
-
-            ZStack {
-                Color.black
-                CameraPreview(session: camera.session)
-                    .frame(width: W, height: H)
-                    .scaleEffect(zoom)
-                    .clipped()
-
-                // Rule of thirds grid
-                Path { p in
-                    p.move(to: CGPoint(x: W / 3, y: 0)); p.addLine(to: CGPoint(x: W / 3, y: H))
-                    p.move(to: CGPoint(x: 2 * W / 3, y: 0)); p.addLine(to: CGPoint(x: 2 * W / 3, y: H))
-                    p.move(to: CGPoint(x: 0, y: H / 3)); p.addLine(to: CGPoint(x: W, y: H / 3))
-                    p.move(to: CGPoint(x: 0, y: 2 * H / 3)); p.addLine(to: CGPoint(x: W, y: 2 * H / 3))
-                }
-                .stroke(Color.white.opacity(0.35), lineWidth: 0.7)
-                .allowsHitTesting(false)
-
-                // Draggable / resizable frame
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color.yellow, lineWidth: 4)
-                    .frame(width: pw, height: ph)
-                    .position(x: px + pw / 2, y: py + ph / 2)
-                    .gesture(
-                        DragGesture(coordinateSpace: .named("cam"))
-                            .onChanged { v in
-                                var newX = v.location.x - pw / 2
-                                var newY = v.location.y - ph / 2
-                                newX = min(max(newX, 0), W - pw)
-                                newY = min(max(newY, 0), H - ph)
-                                frame.x = newX / W
-                                frame.y = newY / H
-                            }
-                    )
-
-                // Resize handle (bottom-right corner)
-                Circle()
-                    .fill(Color.yellow)
-                    .frame(width: 26, height: 26)
-                    .overlay(Circle().stroke(Color.white, lineWidth: 2))
-                    .position(x: px + pw, y: py + ph)
-                    .gesture(
-                        DragGesture(coordinateSpace: .named("cam"))
-                            .onChanged { v in
-                                let newW = max(60, v.location.x - px)
-                                let newH = max(60, v.location.y - py)
-                                frame.w = min(newW / W, 1 - frame.x)
-                                frame.h = min(newH / H, 1 - frame.y)
-                            }
-                    )
-
-                // Controls
-                VStack(spacing: 14) {
-                    HStack {
-                        Spacer()
-                        Button { showSettings = true } label: {
-                            Image(systemName: "gearshape.fill")
-                                .font(.title2)
-                                .foregroundColor(.white)
-                                .padding(12)
-                                .background(Color.black.opacity(0.4))
-                                .clipShape(Circle())
-                        }
-                    }
-                    Spacer()
-                    Text(analyzing ? "Analyzing..." : "Drag the frame. Size it from the corner.")
-                        .font(.footnote)
-                        .foregroundColor(.yellow)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color.black.opacity(0.45))
-                        .clipShape(Capsule())
-
-                    // Zoom buttons
-                    HStack(spacing: 8) {
-                        ForEach([1.0, 2.0, 4.0], id: \.self) { z in
-                            Button {
-                                zoom = CGFloat(z)
-                            } label: {
-                                Text("\(Int(z))x")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundColor(Color.white)
-                                    .frame(width: 44, height: 40)
-                                    .background(Color.black.opacity(0.55))
-                                    .clipShape(Circle())
-                                    .overlay(
-                                        Circle().stroke(zoom == CGFloat(z) ? Color.yellow : Color.clear, lineWidth: 2)
-                                    )
-                            }
-                        }
-                    }
-
-                    // Bottom bar
-                    HStack {
-                        Button {
-                            frame = FrameNorm(x: 0.30, y: 0.32, w: 0.40, h: 0.30)
-                            zoom = 1.0
-                        } label: {
-                            Image(systemName: "arrow.counterclockwise")
-                                .font(.title2)
-                                .foregroundColor(.white)
-                                .frame(width: 52, height: 52)
-                                .background(Color.black.opacity(0.45))
-                                .clipShape(Circle())
-                        }
-
-                        Spacer()
-
-                        Button(action: capture) {
-                            Circle()
-                                .fill(Color.white)
-                                .frame(width: 76, height: 76)
-                                .overlay(Circle().stroke(Color.white.opacity(0.5), lineWidth: 4).padding(-6))
-                        }
-                        .disabled(analyzing)
-
-                        Spacer()
-
-                        Button(action: analyze) {
-                            Image(systemName: "sparkles")
-                                .font(.title2)
-                                .foregroundColor(.black)
-                                .frame(width: 52, height: 52)
-                                .background(Color.yellow)
-                                .clipShape(Circle())
-                        }
-                        .disabled(analyzing || apiKey.isEmpty)
-                        .opacity(apiKey.isEmpty ? 0.4 : 1)
-                    }
-                    .padding(.horizontal, 34)
-                    .padding(.bottom, 18)
-                }
-                .padding(.top, 12)
+        ZStack {
+            Color(white: 0.04).ignoresSafeArea()
+            VStack(spacing: 10) {
+                topBar
+                viewfinder
+                    .padding(.horizontal, 36)
+                Text(hintText)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(hintColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .padding(.horizontal, 20)
+                zoomRow
+                    .padding(.top, 2)
+                bottomBar
+                    .padding(.top, 6)
+                    .padding(.bottom, 6)
             }
-            .coordinateSpace(name: "cam")
-            .ignoresSafeArea()
+            .padding(.top, 4)
         }
-        .onAppear { camera.start() }
-        .onDisappear { camera.stop() }
+        .preferredColorScheme(.dark)
         .sheet(isPresented: $showSettings) {
             SettingsView(apiKey: $apiKey, model: $model)
         }
-        .sheet(isPresented: $showPreview) {
-            if let img = captured {
-                PhotoPreview(image: img, onDelete: {
-                    captured = nil
-                    showPreview = false
-                })
+        .fullScreenCover(isPresented: $showEditor) {
+            if let img = editorImage {
+                EditorView(image: img, onSaved: { saved in lastPhoto = saved })
             }
         }
         .alert("Error", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK") { error = nil }
         } message: { Text(error ?? "") }
+        .onAppear { camera.start() }
+        .onDisappear { camera.stop() }
     }
 
-    private func capture() {
-        guard let data = camera.captureJPEG(), let img = UIImage(data: data) else { return }
-        captured = img
-        showPreview = true
+    // MARK: - Top bar
+
+    private var topBar: some View {
+        HStack(spacing: 6) {
+            Button { showGrid.toggle() } label: {
+                Image(systemName: "square.grid.3x3.fill")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundColor(showGrid ? yellow : Color(white: 0.75))
+                    .frame(width: 42, height: 42)
+            }
+            Button { showHorizon.toggle() } label: {
+                Image(systemName: "minus")
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundColor(showHorizon ? yellow : Color(white: 0.75))
+                    .frame(width: 42, height: 42)
+            }
+            Spacer()
+            Button {
+                torchOn.toggle()
+                camera.setTorch(torchOn)
+            } label: {
+                Image(systemName: torchOn ? "sun.max.fill" : "sun.max")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundColor(torchOn ? yellow : Color(white: 0.75))
+                    .frame(width: 42, height: 42)
+            }
+            Button { showSettings = true } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundColor(Color(white: 0.85))
+                    .frame(width: 42, height: 42)
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
+    // MARK: - Viewfinder
+
+    private var viewfinder: some View {
+        GeometryReader { g in
+            let W = g.size.width
+            let H = g.size.height
+            ZStack {
+                CameraPreview(session: camera.session)
+                    .frame(width: W, height: H)
+                    .clipped()
+                if showGrid {
+                    Path { p in
+                        p.move(to: CGPoint(x: W / 3, y: 0)); p.addLine(to: CGPoint(x: W / 3, y: H))
+                        p.move(to: CGPoint(x: 2 * W / 3, y: 0)); p.addLine(to: CGPoint(x: 2 * W / 3, y: H))
+                        p.move(to: CGPoint(x: 0, y: H / 3)); p.addLine(to: CGPoint(x: W, y: H / 3))
+                        p.move(to: CGPoint(x: 0, y: 2 * H / 3)); p.addLine(to: CGPoint(x: W, y: 2 * H / 3))
+                    }
+                    .stroke(Color.white.opacity(0.35), lineWidth: 0.7)
+                    .allowsHitTesting(false)
+                }
+                if showHorizon {
+                    horizonOverlay(W: W, H: H)
+                }
+                guideOverlay(W: W, H: H)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+        }
+        .aspectRatio(4.0 / 5.0, contentMode: .fit)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func horizonOverlay(W: CGFloat, H: CGFloat) -> some View {
+        ZStack {
+            Path { p in
+                p.move(to: CGPoint(x: W * 0.25, y: H / 2))
+                p.addLine(to: CGPoint(x: W * 0.75, y: H / 2))
+            }
+            .stroke(yellow, lineWidth: 1.5)
+            Path { p in
+                p.move(to: CGPoint(x: W / 2, y: H / 2 - 8)); p.addLine(to: CGPoint(x: W / 2, y: H / 2 + 8))
+                p.move(to: CGPoint(x: W / 2 - 8, y: H / 2)); p.addLine(to: CGPoint(x: W / 2 + 8, y: H / 2))
+            }
+            .stroke(green, lineWidth: 2)
+        }
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func guideOverlay(W: CGFloat, H: CGFloat) -> some View {
+        if let g = guide, phase == .guiding || phase == .framing || phase == .ready {
+            let px = min(max(CGFloat(g.x), 0), 1) * W
+            let py = min(max(CGFloat(g.y), 0), 1) * H
+            let fw = min(max(W * 0.36, 110), W * 0.6)
+            let fh = fw * 1.25
+            let fx = min(max(px - fw / 2, 0), W - fw)
+            let fy = min(max(py - fh / 2, 0), H - fh)
+            let isReady = phase == .ready
+            let color = isReady ? green : yellow
+
+            if !isReady {
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(yellow, lineWidth: 3)
+                    .frame(width: fw, height: fh)
+                    .position(x: fx + fw / 2, y: fy + fh / 2)
+                Path { p in
+                    p.move(to: CGPoint(x: fx + fw / 2 - 12, y: fy + fh / 2))
+                    p.addLine(to: CGPoint(x: fx + fw / 2 + 12, y: fy + fh / 2))
+                    p.move(to: CGPoint(x: fx + fw / 2, y: fy + fh / 2 - 12))
+                    p.addLine(to: CGPoint(x: fx + fw / 2, y: fy + fh / 2 + 12))
+                }
+                .stroke(yellow, lineWidth: 2)
+            }
+
+            if phase == .guiding {
+                let cx = W / 2
+                let cy = H / 2
+                let dx = px - cx
+                let dy = py - cy
+                let len = max(sqrt(dx * dx + dy * dy), 1)
+                let ux = dx / len
+                let uy = dy / len
+                let start = CGPoint(x: cx + ux * 40, y: cy + uy * 40)
+                let end = CGPoint(x: px, y: py)
+                Path { p in
+                    p.move(to: start)
+                    p.addLine(to: end)
+                }
+                .stroke(yellow, style: StrokeStyle(lineWidth: 2, dash: [6, 6]))
+                Path { p in
+                    p.move(to: end)
+                    p.addLine(to: CGPoint(x: end.x - ux * 12 - uy * 7, y: end.y - uy * 12 + ux * 7))
+                    p.move(to: end)
+                    p.addLine(to: CGPoint(x: end.x - ux * 12 + uy * 7, y: end.y - uy * 12 - ux * 7))
+                }
+                .stroke(yellow, lineWidth: 2)
+            }
+
+            if isReady {
+                Path { p in
+                    p.move(to: CGPoint(x: W / 2 - W * 0.22, y: H / 2))
+                    p.addLine(to: CGPoint(x: W / 2 + W * 0.22, y: H / 2))
+                }
+                .stroke(yellow, lineWidth: 1.5)
+                Path { p in
+                    p.move(to: CGPoint(x: W / 2, y: H / 2 - 8)); p.addLine(to: CGPoint(x: W / 2, y: H / 2 + 8))
+                    p.move(to: CGPoint(x: W / 2 - 8, y: H / 2)); p.addLine(to: CGPoint(x: W / 2 + 8, y: H / 2))
+                }
+                .stroke(green, lineWidth: 2)
+            }
+
+            Text(isReady ? "• \(subjectName)" : subjectName)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(color)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.black.opacity(0.62))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .position(x: isReady ? W / 2 : fx + fw / 2, y: isReady ? H / 2 + 28 : min(fy + fh + 20, H - 16))
+        }
+    }
+
+    // MARK: - Zoom row
+
+    private var zoomChips: [CGFloat] {
+        let presets: [CGFloat] = [0.5, 1.0, 2.0, 5.0]
+        if presets.contains(where: { abs($0 - zoom) < 0.05 }) { return presets }
+        return [0.5, 1.0, zoom, 5.0]
+    }
+
+    private var zoomRow: some View {
+        HStack(spacing: 10) {
+            ForEach(zoomChips.indices, id: \.self) { i in
+                let z = zoomChips[i]
+                let selected = abs(zoom - z) < 0.05
+                Button {
+                    selectZoom(z)
+                } label: {
+                    Text(zoomLabel(z))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(selected ? yellow : Color(white: 0.62))
+                        .frame(width: 48, height: 48)
+                        .background(selected ? yellow.opacity(0.20) : Color(white: 0.09))
+                        .clipShape(Circle())
+                }
+            }
+        }
+    }
+
+    private func zoomLabel(_ z: CGFloat) -> String {
+        if abs(z - 0.5) < 0.05 { return ".5x" }
+        if abs(z - z.rounded()) < 0.05 { return "\(Int(z.rounded()))x" }
+        return String(format: "%.1fx", z)
+    }
+
+    private func selectZoom(_ z: CGFloat) {
+        let clamped = min(max(z, camera.minZoom), camera.maxZoom)
+        zoom = clamped
+        camera.setZoom(clamped)
+    }
+
+    // MARK: - Bottom bar
+
+    private var bottomBar: some View {
+        HStack {
+            Button {
+                if let p = lastPhoto {
+                    editorImage = p
+                    showEditor = true
+                }
+            } label: {
+                if let p = lastPhoto {
+                    Image(uiImage: p)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 52, height: 52)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                } else {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color(white: 0.13))
+                        .frame(width: 52, height: 52)
+                        .overlay(
+                            Image(systemName: "photo")
+                                .foregroundColor(Color(white: 0.4))
+                        )
+                }
+            }
+            Spacer()
+            Button(action: capturePhoto) {
+                ZStack {
+                    Circle().fill(Color.white).frame(width: 66, height: 66)
+                    Circle().stroke(Color.white, lineWidth: 3).frame(width: 78, height: 78)
+                }
+            }
+            Spacer()
+            Button(action: scanButtonTap) {
+                ZStack {
+                    Circle().fill(scanButtonFill).frame(width: 56, height: 56)
+                    Image(systemName: scanIcon)
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundColor(scanIconColor)
+                }
+            }
+        }
+        .padding(.horizontal, 34)
+    }
+
+    private var hasKey: Bool {
+        !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var scanIcon: String {
+        switch phase {
+        case .scanning: return "xmark"
+        case .ready: return "arrow.clockwise"
+        default: return "sparkles"
+        }
+    }
+
+    private var scanButtonFill: Color {
+        switch phase {
+        case .scanning: return Color(white: 0.16)
+        case .ready: return yellow.opacity(0.18)
+        default: return hasKey ? yellow : Color(white: 0.16)
+        }
+    }
+
+    private var scanIconColor: Color {
+        switch phase {
+        case .scanning: return .white
+        case .ready: return yellow
+        default: return hasKey ? .black : Color(white: 0.6)
+        }
+    }
+
+    // MARK: - Hint text
+
+    private var hintText: String {
+        switch phase {
+        case .idle: return "Tap ✨ to scan a new scene"
+        case .scanning: return "Finding your shot..."
+        case .guiding: return moveHint
+        case .framing: return "Centered — framing up..."
+        case .ready: return "Capture the \(subjectName)"
+        }
+    }
+
+    private var hintColor: Color {
+        switch phase {
+        case .idle: return Color(white: 0.5)
+        case .scanning, .guiding: return yellow
+        case .framing, .ready: return green
+        }
+    }
+
+    // MARK: - Actions
+
+    private func scanButtonTap() {
+        switch phase {
+        case .scanning, .guiding, .framing:
+            resetScan()
+        case .ready:
+            resetScan()
+            analyze()
+        case .idle:
+            analyze()
+        }
+    }
+
+    private func resetScan() {
+        scanToken = UUID()
+        phase = .idle
+        guide = nil
     }
 
     private func analyze() {
+        guard hasKey else {
+            error = "Add your Gemini API key in Settings first (tap the ... button)."
+            return
+        }
         guard let data = camera.captureJPEG() else {
             error = "Camera has no frame yet. Try again in a second."
             return
         }
-        analyzing = true
+        phase = .scanning
+        guide = nil
         let service = GeminiService(apiKey: apiKey, model: model)
         service.analyze(imageData: data) { result in
             DispatchQueue.main.async {
-                analyzing = false
                 switch result {
-                case .success(let p):
-                    let nx = CGFloat(min(max(p.x, 0), 1))
-                    let ny = CGFloat(min(max(p.y, 0), 1))
-                    let w = frame.w
-                    let h = frame.h
-                    frame.x = min(max(nx - w / 2, 0), 1 - w)
-                    frame.y = min(max(ny - h / 2, 0), 1 - h)
-                    zoom = 2.0
+                case .success(let g):
+                    beginGuide(g)
                 case .failure(let e):
+                    phase = .idle
                     error = e.localizedDescription
                 }
             }
         }
     }
-}
 
-struct PhotoPreview: View {
-    let image: UIImage
-    let onDelete: () -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            VStack(spacing: 20) {
-                Spacer()
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .padding(.horizontal, 12)
-                Spacer()
-                HStack(spacing: 24) {
-                    Button(action: onDelete) {
-                        Text("Delete")
-                            .font(.headline)
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 28)
-                            .padding(.vertical, 14)
-                            .background(Color.white.opacity(0.15))
-                            .clipShape(Capsule())
-                    }
-                    Button {
-                        UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
-                        dismiss()
-                    } label: {
-                        Text("Save")
-                            .font(.headline)
-                            .foregroundColor(.black)
-                            .padding(.horizontal, 34)
-                            .padding(.vertical, 14)
-                            .background(Color.yellow)
-                            .clipShape(Capsule())
-                    }
-                }
-                .padding(.bottom, 40)
+    private func beginGuide(_ g: ShotGuide) {
+        guard phase == .scanning else { return }
+        guide = g
+        subjectName = g.subject
+        let nx = CGFloat(min(max(g.x, 0.08), 0.92))
+        let ny = CGFloat(min(max(g.y, 0.08), 0.92))
+        let dx = nx - 0.5
+        let dy = ny - 0.5
+        let dir: String
+        if abs(dx) > abs(dy) {
+            dir = dx > 0 ? "right" : "left"
+        } else {
+            dir = dy > 0 ? "down" : "up"
+        }
+        moveHint = "Move your phone \(dir)"
+        phase = .guiding
+        let token = UUID()
+        scanToken = token
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.7) {
+            guard scanToken == token, phase == .guiding else { return }
+            phase = .framing
+            let z = CGFloat(min(max(g.zoom, 1.0), Double(camera.maxZoom)))
+            zoom = max(z, camera.minZoom)
+            camera.setZoom(zoom)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                guard scanToken == token, phase == .framing else { return }
+                phase = .ready
             }
         }
-        .onDisappear { }
+    }
+
+    private func capturePhoto() {
+        guard let data = camera.captureJPEG(), let img = UIImage(data: data) else {
+            error = "Camera has no frame yet. Try again in a second."
+            return
+        }
+        editorImage = img
+        showEditor = true
     }
 }
 
