@@ -13,6 +13,7 @@ struct ContentView: View {
     @State private var frame = FrameNorm(x: 0.30, y: 0.32, w: 0.40, h: 0.30)
     @State private var zoom: CGFloat = 1.0
     @State private var apiKey: String = UserDefaults.standard.string(forKey: "geminiApiKey") ?? ""
+    @State private var model: String = UserDefaults.standard.string(forKey: "geminiModel") ?? "gemini-3.8-flash"
     @State private var analyzing = false
     @State private var error: String?
     @State private var showSettings = false
@@ -167,7 +168,7 @@ struct ContentView: View {
         .onAppear { camera.start() }
         .onDisappear { camera.stop() }
         .sheet(isPresented: $showSettings) {
-            SettingsView(apiKey: $apiKey)
+            SettingsView(apiKey: $apiKey, model: $model)
         }
         .sheet(isPresented: $showPreview) {
             if let img = captured {
@@ -194,7 +195,7 @@ struct ContentView: View {
             return
         }
         analyzing = true
-        let service = GeminiService(apiKey: apiKey)
+        let service = GeminiService(apiKey: apiKey, model: model)
         service.analyze(imageData: data) { result in
             DispatchQueue.main.async {
                 analyzing = false
@@ -229,7 +230,7 @@ struct PhotoPreview: View {
                     .resizable()
                     .scaledToFit()
                     .padding(.horizontal, 12)
-                Spacer()
+            Spacer()
                 HStack(spacing: 24) {
                     Button(action: onDelete) {
                         Text("Delete")
@@ -262,8 +263,10 @@ struct PhotoPreview: View {
 
 struct SettingsView: View {
     @Binding var apiKey: String
+    @Binding var model: String
     @Environment(\.dismiss) private var dismiss
     @State private var text: String = ""
+    @State private var modelText: String = ""
 
     var body: some View {
         NavigationView {
@@ -271,10 +274,16 @@ struct SettingsView: View {
                 Section("Gemini API Key") {
                     SecureField("Paste your key", text: $text)
                 }
+                Section("Model") {
+                    TextField("Model name", text: $modelText)
+                    Text("Default: gemini-3.8-flash")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
                 Section {
                     Text("Get a free key at Google AI Studio (aistudio.google.com).")
                         .font(.footnote)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(.Secondary)
                 }
             }
             .navigationTitle("Settings")
@@ -283,6 +292,9 @@ struct SettingsView: View {
                     Button("Save") {
                         apiKey = text.trimmingCharacters(in: .whitespacesAndNewlines)
                         UserDefaults.standard.set(apiKey, forKey: "geminiApiKey")
+                        let m = modelText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        model = m.isEmpty ? "gemini-3.8-flash" : m
+                        UserDefaults.standard.set(model, forKey: "geminiModel")
                         dismiss()
                     }
                 }
@@ -291,6 +303,9 @@ struct SettingsView: View {
                 }
             }
         }
-        .onAppear { text = apiKey }
+        .onAppear {
+            text = apiKey
+            modelText = model
+        }
     }
 }

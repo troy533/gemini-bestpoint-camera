@@ -5,7 +5,7 @@ struct BestPoint: Codable { let x: Double; let y: Double }
 class GeminiService {
     let apiKey: String
     let model: String
-    init(apiKey: String, model: String = "gemini-1.5-flash") {
+    init(apiKey: String, model: String = "gemini-3.8-flash") {
         self.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         self.model = model
     }
