@@ -1,0 +1,24 @@
+name: BestPoint
+options:
+  bundleIdPrefix: com.troy533
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  BestPoint:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: BestPoint
+    info:
+      properties:
+        CFBundleDisplayName: BestPoint
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        NSCameraUsageDescription: "BestPoint needs camera access to analyze frames and find the best composition point."
+        UILaunchScreen: {}
+    settings:
+      base:
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1"
+        PRODUCT_BUNDLE_IDENTIFIER: com.troy533.BestPoint
