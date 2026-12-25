@@ -17,6 +17,7 @@ targets:
         CFBundleShortVersionString: "1.0"
         CFBundleVersion: "1"
         NSCameraUsageDescription: "BestPoint needs camera access to analyze frames and find the best composition point."
+        NSPhotoLibraryAddUsageDescription: "BestPoint saves your framed photos to the photo library."
         UILaunchScreen: {}
     settings:
       base:
