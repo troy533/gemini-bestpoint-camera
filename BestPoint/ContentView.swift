@@ -230,7 +230,7 @@ struct PhotoPreview: View {
                     .resizable()
                     .scaledToFit()
                     .padding(.horizontal, 12)
-            Spacer()
+                Spacer()
                 HStack(spacing: 24) {
                     Button(action: onDelete) {
                         Text("Delete")
@@ -283,7 +283,7 @@ struct SettingsView: View {
                 Section {
                     Text("Get a free key at Google AI Studio (aistudio.google.com).")
                         .font(.footnote)
-                        .foregroundColor(.Secondary)
+                        .foregroundColor(.secondary)
                 }
             }
             .navigationTitle("Settings")
