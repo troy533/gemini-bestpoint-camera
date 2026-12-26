@@ -182,7 +182,10 @@ class CameraManager: NSObject, ObservableObject {
         guard let device = device else { return }
         let clamped = max(min(factor, device.maxAvailableVideoZoomFactor), device.minAvailableVideoZoomFactor)
         if (try? device.lockForConfiguration()) != nil {
-            device.ramp(toVideoZoomFactor: clamped, withDuration: Float(duration))
+            let delta = abs(clamped - device.videoZoomFactor)
+            let rate = max(Float(delta) / Float(max(duration, 0.1)), 1.0)
+            let capped = min(rate, Float(device.maxAvailableVideoZoomFactor))
+            device.ramp(toVideoZoomFactor: clamped, withRate: capped)
             device.unlockForConfiguration()
         }
     }
