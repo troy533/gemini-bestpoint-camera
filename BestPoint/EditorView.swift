@@ -120,14 +120,19 @@ struct EditorView: View {
             if showSaved {
                 VStack {
                     Spacer()
-                    Text("Saved to library")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 12)
-                        .background(Color(white: 0.18))
-                        .clipShape(Capsule())
-                        .padding(.bottom, 90)
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(Color(red: 0.30, green: 0.86, blue: 0.45))
+                        Text("Saved to library")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                    .background(Color(white: 0.18))
+                    .clipShape(Capsule())
+                    .padding(.bottom, 90)
                 }
             }
         }
@@ -254,7 +259,7 @@ struct EditorView: View {
             img.draw(in: CGRect(x: pad, y: topPad, width: w, height: h))
             let text: String
             switch index {
-            case 3: text = "BESTPOINT  •  " + dateText()
+            case 3: text = "BESTPOINT  \u{2022}  " + dateText()
             case 4: text = dateText()
             default: text = ""
             }
