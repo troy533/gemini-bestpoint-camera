@@ -104,6 +104,16 @@ class CameraManager: NSObject, ObservableObject {
             return
         }
         session.addOutput(output)
+        // Rotate the frames to portrait so the captured photo and the AI image are upright.
+        if let connection = output.connection(with: .video) {
+            if #available(iOS 17.0, *) {
+                if connection.isVideoRotationSupported {
+                    connection.videoRotationAngle = 90
+                }
+            } else if connection.isVideoOrientationSupported {
+                connection.videoOrientation = .portrait
+            }
+        }
         session.commitConfiguration()
         isConfigured = true
 
