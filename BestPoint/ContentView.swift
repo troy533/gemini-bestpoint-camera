@@ -271,6 +271,7 @@ struct ContentView: View {
                     .stroke(yellow, lineWidth: 3)
                     .frame(width: fw, height: fh)
                     .position(x: tx, y: ty)
+                    .animation(nil, value: phase)
             }
 
             if phase == .guiding {
@@ -307,7 +308,6 @@ struct ContentView: View {
 
             plusMark(color)
                 .position(x: plusX, y: plusY)
-                .animation(.easeInOut(duration: 0.9), value: phase)
 
             Text(isReady ? "\u{2022} \(subjectName)" : subjectName)
                 .font(.system(size: 13, weight: .semibold))
