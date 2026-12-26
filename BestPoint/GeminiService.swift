@@ -32,27 +32,43 @@ class GeminiService {
     let apiKey: String
     let model: String
 
-    static let fallbackModels = ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
+    static let defaultModel = "gemini-3.5-flash-lite"
+    static let fallbackModels = ["gemini-3.6-flash", "gemini-3.8-flash"]
 
     private static let urlSession: URLSession = {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 15
-        config.timeoutIntervalForResource = 25
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 40
         config.waitsForConnectivity = false
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: config)
     }()
 
-    init(apiKey: String, model: String = "gemini-3.8-flash") {
+    init(apiKey: String, model: String = GeminiService.defaultModel) {
         self.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.model = model
+        let m = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The old default model was slow. Move anyone still on it to the fast one.
+        if m.isEmpty || m == "gemini-3.8-flash" {
+            self.model = GeminiService.defaultModel
+        } else {
+            self.model = m
+        }
     }
 
     private var modelsToTry: [String] {
-        var list = [model]
+        let primary = model.isEmpty ? GeminiService.defaultModel : model
+        var list = [primary]
         for m in GeminiService.fallbackModels where !list.contains(m) {
             list.append(m)
         }
         return list
+    }
+
+    // Slow thinking is the main reason a scan takes long. Use the lowest level each model allows.
+    private static func thinkingLevel(for model: String) -> String {
+        let m = model.lowercased()
+        if m.contains("flash-lite") || m.contains("3.6-flash") { return "minimal" }
+        return "low"
     }
 
     private static func shouldFallback(status: Int) -> Bool {
@@ -64,14 +80,10 @@ class GeminiService {
         return e.domain == NSURLErrorDomain && e.code == NSURLErrorTimedOut
     }
 
-    private static func timeoutError() -> NSError {
-        NSError(domain: "Gemini", code: NSURLErrorTimedOut, userInfo: [NSLocalizedDescriptionKey: "Gemini did not answer in time. Check your internet connection, then tap the sparkle button again."])
-    }
-
     /// Downscale the photo and compress it, so the upload stays small and fast.
     private func prepareImage(_ data: Data) -> Data {
         guard let img = UIImage(data: data) else { return data }
-        let maxDim: CGFloat = 1024
+        let maxDim: CGFloat = 768
         let size = img.size
         guard size.width > 0, size.height > 0 else { return data }
         let scale = min(1, maxDim / max(size.width, size.height))
@@ -85,7 +97,7 @@ class GeminiService {
                 img.draw(in: CGRect(origin: .zero, size: newSize))
             }
         }
-        return out.jpegData(compressionQuality: 0.65) ?? data
+        return out.jpegData(compressionQuality: 0.55) ?? data
     }
 
     func analyze(imageData: Data, completion: @escaping (Result<ShotGuide, Error>) -> Void) {
@@ -93,19 +105,26 @@ class GeminiService {
             completion(.failure(NSError(domain: "Gemini", code: -1, userInfo: [NSLocalizedDescriptionKey: "API key is empty. Add it in Settings."])))
             return
         }
-        let prepared = prepareImage(imageData)
-        tryModels(modelsToTry, index: 0, imageData: prepared, completion: completion)
+        // Prepare the image off the main thread so the camera view stays smooth.
+        DispatchQueue.global(qos: .userInitiated).async {
+            let prepared = self.prepareImage(imageData)
+            self.tryModels(self.modelsToTry, index: 0, imageData: prepared, completion: completion)
+        }
     }
 
     private func tryModels(_ models: [String], index: Int, imageData: Data, completion: @escaping (Result<ShotGuide, Error>) -> Void) {
         let current = models[index]
-        request(model: current, imageData: imageData) { result in
+        request(model: current, imageData: imageData, useThinking: true) { result in
             switch result {
             case .success(let guide):
                 completion(.success(guide))
             case .failure(let err):
                 if GeminiService.isTimeout(err) {
-                    completion(.failure(GeminiService.timeoutError()))
+                    if index + 1 < models.count {
+                        self.tryModels(models, index: index + 1, imageData: imageData, completion: completion)
+                    } else {
+                        completion(.failure(NSError(domain: "Gemini", code: NSURLErrorTimedOut, userInfo: [NSLocalizedDescriptionKey: "Gemini did not answer in time. Check your internet connection, then tap the sparkle button again."])))
+                    }
                     return
                 }
                 let code = (err as NSError).code
@@ -113,7 +132,10 @@ class GeminiService {
                     if index + 1 < models.count {
                         self.tryModels(models, index: index + 1, imageData: imageData, completion: completion)
                     } else {
-                        completion(.failure(NSError(domain: "Gemini", code: code, userInfo: [NSLocalizedDescriptionKey: "Google's Gemini servers are busy right now. Wait a minute, then tap the sparkle button again."])))
+                        let msg = code == 429
+                            ? "Gemini's free limit is used up for now. Wait a minute, then tap the sparkle button again."
+                            : "Google's Gemini servers are busy right now. Wait a minute, then tap the sparkle button again."
+                        completion(.failure(NSError(domain: "Gemini", code: code, userInfo: [NSLocalizedDescriptionKey: msg])))
                     }
                 } else {
                     completion(.failure(err))
@@ -122,7 +144,7 @@ class GeminiService {
         }
     }
 
-    private func request(model: String, imageData: Data, completion: @escaping (Result<ShotGuide, Error>) -> Void) {
+    private func request(model: String, imageData: Data, useThinking: Bool, completion: @escaping (Result<ShotGuide, Error>) -> Void) {
         let base64 = imageData.base64EncodedString()
         guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent?key=\(apiKey)") else {
             completion(.failure(NSError(domain: "Gemini", code: -1, userInfo: [NSLocalizedDescriptionKey: "Bad URL."])))
@@ -130,9 +152,16 @@ class GeminiService {
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 15
+        request.timeoutInterval = 30
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let prompt = "You are a photography composition coach. Look at this camera frame and pick one strong subject that would make a great photo. Return ONLY valid JSON with no markdown, in this exact shape: {\"subject\": \"2-4 word name of the subject, lowercase\", \"tip\": \"3-7 word lowercase hint that starts with capture the, like capture the reflection in the glass\", \"x\": 0.5, \"y\": 0.5, \"zoom\": 2.0}. x and y are the subject center as a fraction of the image (0.0 = left or top, 1.0 = right or bottom). zoom is a suggested camera zoom from 1.0 to 5.0 that frames the subject well. tip is one short phrase telling the person what to capture, lowercase, no quotes."
+        var generationConfig: [String: Any] = [
+            "responseMimeType": "application/json",
+            "maxOutputTokens": 200
+        ]
+        if useThinking {
+            generationConfig["thinkingConfig"] = ["thinkingLevel": GeminiService.thinkingLevel(for: model)]
+        }
         let body: [String: Any] = [
             "contents": [[
                 "parts": [
@@ -140,10 +169,7 @@ class GeminiService {
                     ["inline_data": ["mime_type": "image/jpeg", "data": base64]]
                 ]
             ]],
-            "generationConfig": [
-                "thinkingConfig": ["thinkingLevel": "low"],
-                "responseMimeType": "application/json"
-            ]
+            "generationConfig": generationConfig
         ]
         do {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -154,7 +180,7 @@ class GeminiService {
         GeminiService.urlSession.dataTask(with: request) { data, response, error in
             if let error = error {
                 if GeminiService.isTimeout(error) {
-                    completion(.failure(GeminiService.timeoutError()))
+                    completion(.failure(NSError(domain: "Gemini", code: NSURLErrorTimedOut, userInfo: [NSLocalizedDescriptionKey: "timeout"])))
                 } else {
                     let e = error as NSError
                     let msg = e.localizedDescription.isEmpty ? "Network error. Check your internet connection." : e.localizedDescription
@@ -168,7 +194,21 @@ class GeminiService {
             }
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 let msg = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
-                completion(.failure(NSError(domain: "Gemini", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode): \(msg)"])))
+                // Some models do not accept a thinking setting. Retry once without it.
+                if http.statusCode == 400, useThinking, msg.lowercased().contains("thinking") {
+                    self.request(model: model, imageData: imageData, useThinking: false, completion: completion)
+                    return
+                }
+                let friendly: String
+                switch http.statusCode {
+                case 400:
+                    friendly = msg
+                case 401, 403:
+                    friendly = "The Gemini key was rejected. Check the key in Settings."
+                default:
+                    friendly = "HTTP \(http.statusCode)"
+                }
+                completion(.failure(NSError(domain: "Gemini", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: friendly])))
                 return
             }
             do {
