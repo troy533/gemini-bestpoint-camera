@@ -1,6 +1,26 @@
 import SwiftUI
 import UIKit
 
+enum AspectRatioOption: String, CaseIterable, Identifiable {
+    case r4x5 = "4:5"
+    case r9x16 = "9:16"
+    case r3x4 = "3:4"
+    case r1x1 = "1:1"
+    case r16x9 = "16:9"
+
+    var id: String { rawValue }
+
+    var ratio: CGFloat {
+        switch self {
+        case .r4x5: return 4.0 / 5.0
+        case .r9x16: return 9.0 / 16.0
+        case .r3x4: return 3.0 / 4.0
+        case .r1x1: return 1.0
+        case .r16x9: return 16.0 / 9.0
+        }
+    }
+}
+
 struct ContentView: View {
     @StateObject private var camera = CameraManager()
 
@@ -11,6 +31,7 @@ struct ContentView: View {
     @State private var showHorizon = false
     @State private var torchOn = false
     @State private var zoom: CGFloat = 1.0
+    @State private var aspectChoice: AspectRatioOption = .r4x5
 
     enum ScanPhase: Equatable { case idle, scanning, guiding, framing, ready }
     @State private var phase: ScanPhase = .idle
@@ -29,25 +50,27 @@ struct ContentView: View {
     private let green = Color(red: 0.30, green: 0.86, blue: 0.45)
 
     var body: some View {
-        ZStack {
-            Color(white: 0.04).ignoresSafeArea()
-            VStack(spacing: 10) {
-                topBar
-                viewfinder
-                    .padding(.horizontal, 36)
-                Text(hintText)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(hintColor)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .padding(.horizontal, 20)
-                zoomRow
-                    .padding(.top, 2)
-                bottomBar
-                    .padding(.top, 6)
-                    .padding(.bottom, 6)
+        GeometryReader { geo in
+            ZStack {
+                Color(white: 0.04).ignoresSafeArea()
+                VStack(spacing: 10) {
+                    topBar
+                    viewfinder(geo: geo)
+                    Text(hintText)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundColor(hintColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .padding(.horizontal, 20)
+                    zoomRow
+                        .padding(.top, 2)
+                    bottomBar
+                        .padding(.top, 6)
+                        .padding(.bottom, 6)
+                }
+                .padding(.top, 2)
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
             }
-            .padding(.top, 4)
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showSettings) {
@@ -81,6 +104,26 @@ struct ContentView: View {
                     .foregroundColor(showHorizon ? yellow : Color(white: 0.75))
                     .frame(width: 42, height: 42)
             }
+            Menu {
+                ForEach(AspectRatioOption.allCases) { opt in
+                    Button {
+                        aspectChoice = opt
+                    } label: {
+                        if opt == aspectChoice {
+                            Label(opt.rawValue, systemImage: "checkmark")
+                        } else {
+                            Text(opt.rawValue)
+                        }
+                    }
+                }
+            } label: {
+                Text(aspectChoice.rawValue)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(yellow)
+                    .frame(width: 52, height: 42)
+                    .background(Color(white: 0.10))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
             Spacer()
             Button {
                 torchOn.toggle()
@@ -103,8 +146,13 @@ struct ContentView: View {
 
     // MARK: - Viewfinder
 
-    private var viewfinder: some View {
-        GeometryReader { g in
+    private func viewfinder(geo: GeometryProxy) -> some View {
+        let aspect = aspectChoice.ratio
+        let availW = max(geo.size.width - 72, 120)
+        let availH = max(geo.size.height - 280, 180)
+        let w = min(availW, availH * aspect)
+        let h = w / aspect
+        return GeometryReader { g in
             let W = g.size.width
             let H = g.size.height
             ZStack {
@@ -128,8 +176,7 @@ struct ContentView: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 4))
         }
-        .aspectRatio(4.0 / 5.0, contentMode: .fit)
-        .frame(maxWidth: .infinity)
+        .frame(width: w, height: h)
     }
 
     private func horizonOverlay(W: CGFloat, H: CGFloat) -> some View {
@@ -356,6 +403,34 @@ struct ContentView: View {
         }
     }
 
+    // MARK: - Aspect crop
+
+    private func cropToAspect(_ image: UIImage, aspect: CGFloat) -> UIImage {
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return image }
+        let current = size.width / size.height
+        if abs(current - aspect) < 0.01 { return image }
+        var cropRect = CGRect(origin: .zero, size: size)
+        if current > aspect {
+            let w = size.height * aspect
+            cropRect = CGRect(x: (size.width - w) / 2, y: 0, width: w, height: size.height)
+        } else {
+            let h = size.width / aspect
+            cropRect = CGRect(x: 0, y: (size.height - h) / 2, width: size.width, height: h)
+        }
+        guard let cg = image.cgImage else { return image }
+        let sx = CGFloat(cg.width) / size.width
+        let sy = CGFloat(cg.height) / size.height
+        let pixelRect = CGRect(x: cropRect.origin.x * sx, y: cropRect.origin.y * sy, width: cropRect.width * sx, height: cropRect.height * sy)
+        guard let cropped = cg.cropping(to: pixelRect) else { return image }
+        return UIImage(cgImage: cropped)
+    }
+
+    private func captureCropped() -> UIImage? {
+        guard let data = camera.captureJPEG(), let img = UIImage(data: data) else { return nil }
+        return cropToAspect(img, aspect: aspectChoice.ratio)
+    }
+
     // MARK: - Actions
 
     private func scanButtonTap() {
@@ -381,7 +456,7 @@ struct ContentView: View {
             error = "Add your Gemini API key in Settings first (tap the ... button)."
             return
         }
-        guard let data = camera.captureJPEG() else {
+        guard let img = captureCropped(), let data = img.jpegData(compressionQuality: 0.8) else {
             error = "Camera has no frame yet. Try again in a second."
             return
         }
@@ -433,7 +508,7 @@ struct ContentView: View {
     }
 
     private func capturePhoto() {
-        guard let data = camera.captureJPEG(), let img = UIImage(data: data) else {
+        guard let img = captureCropped() else {
             error = "Camera has no frame yet. Try again in a second."
             return
         }
