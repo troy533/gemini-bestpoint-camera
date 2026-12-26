@@ -3,17 +3,31 @@ import AVFoundation
 
 struct CameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
+
+    func makeUIView(context: Context) -> PreviewView {
+        let view = PreviewView()
+        view.backgroundColor = .black
         let preview = AVCaptureVideoPreviewLayer(session: session)
         preview.videoGravity = .resizeAspectFill
+        preview.frame = view.bounds
         view.layer.addSublayer(preview)
-        context.coordinator.preview = preview
+        view.previewLayer = preview
         return view
     }
-    func updateUIView(_ uiView: UIView, context: Context) {
-        context.coordinator.preview?.frame = uiView.bounds
+
+    func updateUIView(_ uiView: PreviewView, context: Context) {
+        uiView.previewLayer?.frame = uiView.bounds
     }
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    class Coordinator { var preview: AVCaptureVideoPreviewLayer? }
+
+    final class PreviewView: UIView {
+        var previewLayer: AVCaptureVideoPreviewLayer?
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            previewLayer?.frame = bounds
+            CATransaction.commit()
+        }
+    }
 }

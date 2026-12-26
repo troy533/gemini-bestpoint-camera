@@ -6,25 +6,78 @@ import Combine
 class CameraManager: NSObject, ObservableObject {
     let session = AVCaptureSession()
     private let output = AVCaptureVideoDataOutput()
-    private let queue = DispatchQueue(label: "camera.queue")
+    private let sessionQueue = DispatchQueue(label: "camera.session.queue")
+    private let frameQueue = DispatchQueue(label: "camera.frame.queue")
     private let ciContext = CIContext()
     private var device: AVCaptureDevice?
+    private var isConfigured = false
+    private var authRequested = false
+    private var lastPublish: CFTimeInterval = 0
+
     @Published var latestFrame: CGImage?
     @Published var isRunning = false
     @Published var minZoom: CGFloat = 1
     @Published var maxZoom: CGFloat = 5
+    @Published var statusMessage: String?
 
     override init() {
         super.init()
-        configure()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(appWillEnterForeground),
+            name: UIApplication.willEnterForegroundNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(sessionRuntimeError(_:)),
+            name: .AVCaptureSessionRuntimeError,
+            object: session
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(sessionInterruptionEnded(_:)),
+            name: .AVCaptureSessionInterruptionEnded,
+            object: session
+        )
     }
 
-    private func configure() {
+    @objc private func appWillEnterForeground() {
+        if AVCaptureDevice.authorizationStatus(for: .video) == .authorized {
+            start()
+        }
+    }
+
+    @objc private func sessionRuntimeError(_ note: Notification) {
+        start()
+    }
+
+    @objc private func sessionInterruptionEnded(_ note: Notification) {
+        start()
+    }
+
+    private func setStatus(_ message: String?) {
+        DispatchQueue.main.async { self.statusMessage = message }
+    }
+
+    // Must be called on sessionQueue.
+    private func configureIfNeeded() {
+        guard !isConfigured else { return }
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return }
+
         session.beginConfiguration()
         if session.canSetSessionPreset(.hd1920x1080) {
             session.sessionPreset = .hd1920x1080
+        } else if session.canSetSessionPreset(.high) {
+            session.sessionPreset = .high
         }
-        let types: [AVCaptureDevice.DeviceType] = [.builtInTripleCamera, .builtInDualWideCamera, .builtInWideAngleCamera]
+
+        // The wide-angle camera is the most reliable on all iPhones.
+        let types: [AVCaptureDevice.DeviceType] = [
+            .builtInWideAngleCamera,
+            .builtInDualWideCamera,
+            .builtInTripleCamera
+        ]
         var chosen: AVCaptureDevice?
         for t in types {
             if let d = AVCaptureDevice.default(t, for: .video, position: .back) {
@@ -36,34 +89,73 @@ class CameraManager: NSObject, ObservableObject {
               let input = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(input) else {
             session.commitConfiguration()
+            setStatus("Camera is not available on this device.")
             return
         }
         self.device = device
         session.addInput(input)
+
         output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
-        output.setSampleBufferDelegate(self, queue: queue)
-        if session.canAddOutput(output) { session.addOutput(output) }
+        output.alwaysDiscardsLateVideoFrames = true
+        output.setSampleBufferDelegate(self, queue: frameQueue)
+        guard session.canAddOutput(output) else {
+            session.commitConfiguration()
+            setStatus("Camera is not available on this device.")
+            return
+        }
+        session.addOutput(output)
         session.commitConfiguration()
+        isConfigured = true
+
+        let minZ = CGFloat(device.minAvailableVideoZoomFactor)
+        let maxZ = min(8, CGFloat(device.maxAvailableVideoZoomFactor))
         DispatchQueue.main.async {
-            self.minZoom = CGFloat(device.minAvailableVideoZoomFactor)
-            self.maxZoom = min(8, CGFloat(device.maxAvailableVideoZoomFactor))
+            self.minZoom = minZ
+            self.maxZoom = maxZ
+            self.statusMessage = nil
         }
     }
 
     func start() {
-        guard !isRunning else { return }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            self?.session.startRunning()
-            DispatchQueue.main.async { self?.isRunning = true }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            sessionQueue.async { [weak self] in
+                guard let self = self else { return }
+                self.configureIfNeeded()
+                guard self.isConfigured else { return }
+                if !self.session.isRunning {
+                    self.session.startRunning()
+                }
+                let running = self.session.isRunning
+                DispatchQueue.main.async {
+                    self.isRunning = running
+                    self.statusMessage = running ? nil : "Camera could not start. Try again."
+                }
+            }
+        case .notDetermined:
+            if authRequested { return }
+            authRequested = true
+            AVCaptureDevice.requestAccess(for: .video) { granted in
+                DispatchQueue.main.async {
+                    self.authRequested = false
+                    if granted {
+                        self.start()
+                    } else {
+                        self.statusMessage = "Camera access is off. Turn it on in Settings."
+                    }
+                }
+            }
+        default:
+            setStatus("Camera access is off. Turn it on in Settings.")
         }
     }
 
     func stop() {
         setTorch(false)
-        guard isRunning else { return }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            self?.session.stopRunning()
-            DispatchQueue.main.async { self?.isRunning = false }
+        sessionQueue.async { [weak self] in
+            guard let self = self, self.session.isRunning else { return }
+            self.session.stopRunning()
+            DispatchQueue.main.async { self.isRunning = false }
         }
     }
 
@@ -96,6 +188,9 @@ class CameraManager: NSObject, ObservableObject {
 
 extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        let now = CACurrentMediaTime()
+        guard now - lastPublish >= 0.1 else { return }
+        lastPublish = now
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
         guard let cgImage = ciContext.createCGImage(ciImage, from: ciImage.extent) else { return }
