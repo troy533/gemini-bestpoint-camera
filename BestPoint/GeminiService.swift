@@ -3,12 +3,14 @@ import UIKit
 
 struct ShotGuide: Codable {
     let subject: String
+    let tip: String
     let x: Double
     let y: Double
     let zoom: Double
 
-    init(subject: String, x: Double, y: Double, zoom: Double) {
+    init(subject: String, x: Double, y: Double, zoom: Double, tip: String = "") {
         self.subject = subject
+        self.tip = tip
         self.x = x
         self.y = y
         self.zoom = zoom
@@ -18,6 +20,8 @@ struct ShotGuide: Codable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let s = (try? c.decode(String.self, forKey: .subject)) ?? "your subject"
         self.subject = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let t = (try? c.decode(String.self, forKey: .tip)) ?? ""
+        self.tip = t.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         self.x = (try? c.decode(Double.self, forKey: .x)) ?? 0.5
         self.y = (try? c.decode(Double.self, forKey: .y)) ?? 0.5
         self.zoom = (try? c.decode(Double.self, forKey: .zoom)) ?? 2.0
@@ -128,7 +132,7 @@ class GeminiService {
         request.httpMethod = "POST"
         request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let prompt = "You are a photography composition coach. Look at this camera frame and pick one strong subject that would make a great photo. Return ONLY valid JSON with no markdown, in this exact shape: {\"subject\": \"2-4 word name of the subject, lowercase\", \"x\": 0.5, \"y\": 0.5, \"zoom\": 2.0}. x and y are the subject center as a fraction of the image (0.0 = left or top, 1.0 = right or bottom). zoom is a suggested camera zoom from 1.0 to 5.0 that frames the subject well."
+        let prompt = "You are a photography composition coach. Look at this camera frame and pick one strong subject that would make a great photo. Return ONLY valid JSON with no markdown, in this exact shape: {\"subject\": \"2-4 word name of the subject, lowercase\", \"tip\": \"3-7 word lowercase hint that starts with capture the, like capture the reflection in the glass\", \"x\": 0.5, \"y\": 0.5, \"zoom\": 2.0}. x and y are the subject center as a fraction of the image (0.0 = left or top, 1.0 = right or bottom). zoom is a suggested camera zoom from 1.0 to 5.0 that frames the subject well. tip is one short phrase telling the person what to capture, lowercase, no quotes."
         let body: [String: Any] = [
             "contents": [[
                 "parts": [

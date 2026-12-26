@@ -178,6 +178,15 @@ class CameraManager: NSObject, ObservableObject {
         }
     }
 
+    func rampZoom(_ factor: CGFloat, duration: Double = 0.8) {
+        guard let device = device else { return }
+        let clamped = max(min(factor, device.maxAvailableVideoZoomFactor), device.minAvailableVideoZoomFactor)
+        if (try? device.lockForConfiguration()) != nil {
+            device.ramp(toVideoZoomFactor: clamped, withDuration: Float(duration))
+            device.unlockForConfiguration()
+        }
+    }
+
     func setTorch(_ on: Bool) {
         guard let device = device, device.hasTorch else { return }
         if (try? device.lockForConfiguration()) != nil {
