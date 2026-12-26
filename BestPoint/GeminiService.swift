@@ -27,9 +27,23 @@ class GeminiService {
     let apiKey: String
     let model: String
 
+    static let fallbackModels = ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
+
     init(apiKey: String, model: String = "gemini-3.8-flash") {
         self.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         self.model = model
+    }
+
+    private var modelsToTry: [String] {
+        var list = [model]
+        for m in GeminiService.fallbackModels where !list.contains(m) {
+            list.append(m)
+        }
+        return list
+    }
+
+    private static func shouldFallback(status: Int) -> Bool {
+        [404, 429, 500, 502, 503, 504].contains(status)
     }
 
     func analyze(imageData: Data, completion: @escaping (Result<ShotGuide, Error>) -> Void) {
@@ -37,6 +51,31 @@ class GeminiService {
             completion(.failure(NSError(domain: "Gemini", code: -1, userInfo: [NSLocalizedDescriptionKey: "API key is empty. Add it in Settings."])))
             return
         }
+        tryModels(modelsToTry, index: 0, imageData: imageData, completion: completion)
+    }
+
+    private func tryModels(_ models: [String], index: Int, imageData: Data, completion: @escaping (Result<ShotGuide, Error>) -> Void) {
+        let current = models[index]
+        request(model: current, imageData: imageData) { result in
+            switch result {
+            case .success(let guide):
+                completion(.success(guide))
+            case .failure(let err):
+                let code = (err as NSError).code
+                if GeminiService.shouldFallback(status: code) {
+                    if index + 1 < models.count {
+                        self.tryModels(models, index: index + 1, imageData: imageData, completion: completion)
+                    } else {
+                        completion(.failure(NSError(domain: "Gemini", code: code, userInfo: [NSLocalizedDescriptionKey: "Google's Gemini servers are busy right now. Wait a minute, then tap the sparkle button again."])))
+                    }
+                } else {
+                    completion(.failure(err))
+                }
+            }
+        }
+    }
+
+    private func request(model: String, imageData: Data, completion: @escaping (Result<ShotGuide, Error>) -> Void) {
         let base64 = imageData.base64EncodedString()
         guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent?key=\(apiKey)") else {
             completion(.failure(NSError(domain: "Gemini", code: -1, userInfo: [NSLocalizedDescriptionKey: "Bad URL."])))
