@@ -25,7 +25,14 @@ struct ContentView: View {
     @StateObject private var camera = CameraManager()
 
     @State private var apiKey: String = UserDefaults.standard.string(forKey: "geminiApiKey") ?? ""
-    @State private var model: String = UserDefaults.standard.string(forKey: "geminiModel") ?? "gemini-3.8-flash"
+    @State private var model: String = ContentView.storedModel()
+
+    // The old default model was slow. Move anyone still on it to the fast one.
+    private static func storedModel() -> String {
+        let saved = UserDefaults.standard.string(forKey: "geminiModel") ?? ""
+        if saved.isEmpty || saved == "gemini-3.8-flash" { return GeminiService.defaultModel }
+        return saved
+    }
 
     @State private var showGrid = true
     @State private var showHorizon = false
@@ -234,6 +241,13 @@ struct ContentView: View {
         .allowsHitTesting(false)
     }
 
+    private func plusMark(_ color: Color) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 1).fill(color).frame(width: 24, height: 2)
+            RoundedRectangle(cornerRadius: 1).fill(color).frame(width: 2, height: 24)
+        }
+    }
+
     @ViewBuilder
     private func guideOverlay(W: CGFloat, H: CGFloat) -> some View {
         if let g = guide, phase == .guiding || phase == .framing || phase == .ready {
@@ -243,33 +257,32 @@ struct ContentView: View {
             let fh = fw * 1.25
             let fx = min(max(px - fw / 2, 0), W - fw)
             let fy = min(max(py - fh / 2, 0), H - fh)
+            let tx = fx + fw / 2
+            let ty = fy + fh / 2
             let isReady = phase == .ready
             let color = isReady ? green : yellow
+            // The plus starts at the screen center and moves to the yellow square.
+            // The yellow square stays on screen until the plus reaches it.
+            let plusX = phase == .guiding ? W / 2 : tx
+            let plusY = phase == .guiding ? H / 2 : ty
 
             if !isReady {
                 RoundedRectangle(cornerRadius: 14)
                     .stroke(yellow, lineWidth: 3)
                     .frame(width: fw, height: fh)
-                    .position(x: fx + fw / 2, y: fy + fh / 2)
-                Path { p in
-                    p.move(to: CGPoint(x: fx + fw / 2 - 12, y: fy + fh / 2))
-                    p.addLine(to: CGPoint(x: fx + fw / 2 + 12, y: fy + fh / 2))
-                    p.move(to: CGPoint(x: fx + fw / 2, y: fy + fh / 2 - 12))
-                    p.addLine(to: CGPoint(x: fx + fw / 2, y: fy + fh / 2 + 12))
-                }
-                .stroke(yellow, lineWidth: 2)
+                    .position(x: tx, y: ty)
             }
 
             if phase == .guiding {
                 let cx = W / 2
                 let cy = H / 2
-                let dx = px - cx
-                let dy = py - cy
+                let dx = tx - cx
+                let dy = ty - cy
                 let len = max(sqrt(dx * dx + dy * dy), 1)
                 let ux = dx / len
                 let uy = dy / len
                 let start = CGPoint(x: cx + ux * 40, y: cy + uy * 40)
-                let end = CGPoint(x: px, y: py)
+                let end = CGPoint(x: tx - ux * 16, y: ty - uy * 16)
                 Path { p in
                     p.move(to: start)
                     p.addLine(to: end)
@@ -277,25 +290,24 @@ struct ContentView: View {
                 .stroke(yellow, style: StrokeStyle(lineWidth: 2, dash: [6, 6]))
                 Path { p in
                     p.move(to: end)
-                    p.addLine(to: CGPoint(x: end.x - ux * 12 - uy * 7, y: end.y - uy * 12 + ux * 7))
+                    p.addLine(to: CGPoint(x: end.x - ux * 10 - uy * 6, y: end.y - uy * 10 + ux * 6))
                     p.move(to: end)
-                    p.addLine(to: CGPoint(x: end.x - ux * 12 + uy * 7, y: end.y - uy * 12 - ux * 7))
+                    p.addLine(to: CGPoint(x: end.x - ux * 10 + uy * 6, y: end.y - uy * 10 - ux * 6))
                 }
                 .stroke(yellow, lineWidth: 2)
             }
 
             if isReady {
                 Path { p in
-                    p.move(to: CGPoint(x: W / 2 - W * 0.22, y: H / 2))
-                    p.addLine(to: CGPoint(x: W / 2 + W * 0.22, y: H / 2))
+                    p.move(to: CGPoint(x: tx - W * 0.22, y: ty))
+                    p.addLine(to: CGPoint(x: tx + W * 0.22, y: ty))
                 }
                 .stroke(yellow, lineWidth: 1.5)
-                Path { p in
-                    p.move(to: CGPoint(x: W / 2, y: H / 2 - 8)); p.addLine(to: CGPoint(x: W / 2, y: H / 2 + 8))
-                    p.move(to: CGPoint(x: W / 2 - 8, y: H / 2)); p.addLine(to: CGPoint(x: W / 2 + 8, y: H / 2))
-                }
-                .stroke(green, lineWidth: 2)
             }
+
+            plusMark(color)
+                .position(x: plusX, y: plusY)
+                .animation(.easeInOut(duration: 0.9), value: phase)
 
             Text(isReady ? "\u{2022} \(subjectName)" : subjectName)
                 .font(.system(size: 13, weight: .semibold))
@@ -305,7 +317,7 @@ struct ContentView: View {
                 .padding(.vertical, 5)
                 .background(Color.black.opacity(0.62))
                 .clipShape(RoundedRectangle(cornerRadius: 6))
-                .position(x: isReady ? W / 2 : fx + fw / 2, y: isReady ? H / 2 + 28 : min(fy + fh + 20, H - 16))
+                .position(x: tx, y: isReady ? min(ty + 30, H - 16) : min(fy + fh + 20, H - 16))
         }
     }
 
@@ -536,13 +548,13 @@ struct ContentView: View {
         scanToken = token
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.7) {
             guard scanToken == token, phase == .guiding else { return }
-            phase = .framing
+            withAnimation(.easeInOut(duration: 0.9)) { phase = .framing }
             let z = CGFloat(min(max(g.zoom, 1.0), Double(camera.maxZoom)))
             zoom = max(z, camera.minZoom)
             camera.rampZoom(zoom)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 guard scanToken == token, phase == .framing else { return }
-                phase = .ready
+                withAnimation(.easeInOut(duration: 0.2)) { phase = .ready }
             }
         }
     }
@@ -572,7 +584,7 @@ struct SettingsView: View {
                 }
                 Section("Model") {
                     TextField("Model name", text: $modelText)
-                    Text("Default: gemini-3.8-flash")
+                    Text("Default: \(GeminiService.defaultModel)")
                         .font(.footnote)
                         .foregroundColor(.secondary)
                 }
@@ -589,7 +601,7 @@ struct SettingsView: View {
                         apiKey = text.trimmingCharacters(in: .whitespacesAndNewlines)
                         UserDefaults.standard.set(apiKey, forKey: "geminiApiKey")
                         let m = modelText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        model = m.isEmpty ? "gemini-3.8-flash" : m
+                        model = m.isEmpty ? GeminiService.defaultModel : m
                         UserDefaults.standard.set(model, forKey: "geminiModel")
                         dismiss()
                     }
