@@ -261,10 +261,10 @@ struct ContentView: View {
             let ty = fy + fh / 2
             let isReady = phase == .ready
             let color = isReady ? green : yellow
-            // The plus starts at the screen center and moves to the yellow square.
-            // The yellow square stays on screen until the plus reaches it.
-            let plusX = phase == .guiding ? W / 2 : tx
-            let plusY = phase == .guiding ? H / 2 : ty
+            // The plus stays at the center of the screen. The yellow square stays on screen
+            // until the subject reaches this center plus.
+            let plusX = W / 2
+            let plusY = H / 2
 
             if !isReady {
                 RoundedRectangle(cornerRadius: 14)
@@ -299,8 +299,8 @@ struct ContentView: View {
 
             if isReady {
                 Path { p in
-                    p.move(to: CGPoint(x: tx - W * 0.22, y: ty))
-                    p.addLine(to: CGPoint(x: tx + W * 0.22, y: ty))
+                    p.move(to: CGPoint(x: W / 2 - W * 0.22, y: H / 2))
+                    p.addLine(to: CGPoint(x: W / 2 + W * 0.22, y: H / 2))
                 }
                 .stroke(yellow, lineWidth: 1.5)
             }
@@ -317,7 +317,7 @@ struct ContentView: View {
                 .padding(.vertical, 5)
                 .background(Color.black.opacity(0.62))
                 .clipShape(RoundedRectangle(cornerRadius: 6))
-                .position(x: tx, y: isReady ? min(ty + 30, H - 16) : min(fy + fh + 20, H - 16))
+                .position(x: isReady ? W / 2 : tx, y: isReady ? H / 2 + 28 : min(fy + fh + 20, H - 16))
         }
     }
 
