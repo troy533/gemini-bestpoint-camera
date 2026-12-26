@@ -38,6 +38,7 @@ struct ContentView: View {
     @State private var guide: ShotGuide?
     @State private var subjectName = ""
     @State private var moveHint = ""
+    @State private var readyHint = ""
     @State private var scanToken = UUID()
 
     @State private var error: String?
@@ -45,6 +46,7 @@ struct ContentView: View {
     @State private var editorImage: UIImage?
     @State private var showEditor = false
     @State private var lastPhoto: UIImage?
+    @State private var showSaved = false
 
     private let yellow = Color(red: 1.0, green: 0.78, blue: 0.10)
     private let green = Color(red: 0.30, green: 0.86, blue: 0.45)
@@ -76,9 +78,15 @@ struct ContentView: View {
         .sheet(isPresented: $showSettings) {
             SettingsView(apiKey: $apiKey, model: $model)
         }
-        .fullScreenCover(isPresented: $showEditor) {
+        .fullScreenCover(isPresented: $showEditor, onDismiss: { resetScan() }) {
             if let img = editorImage {
-                EditorView(image: img, onSaved: { saved in lastPhoto = saved })
+                EditorView(image: img, onSaved: { saved in
+                    lastPhoto = saved
+                    showSaved = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                        showSaved = false
+                    }
+                })
             }
         }
         .alert("Error", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
@@ -159,6 +167,18 @@ struct ContentView: View {
                 CameraPreview(session: camera.session)
                     .frame(width: W, height: H)
                     .clipped()
+                if let msg = camera.statusMessage {
+                    VStack(spacing: 8) {
+                        Image(systemName: "video.slash")
+                            .font(.system(size: 26, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.7))
+                        Text(msg)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(.white.opacity(0.8))
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(.horizontal, 24)
+                }
                 if showGrid {
                     Path { p in
                         p.move(to: CGPoint(x: W / 3, y: 0)); p.addLine(to: CGPoint(x: W / 3, y: H))
@@ -173,6 +193,25 @@ struct ContentView: View {
                     horizonOverlay(W: W, H: H)
                 }
                 guideOverlay(W: W, H: H)
+                if showSaved {
+                    VStack {
+                        Spacer()
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(green)
+                            Text("Saved to library")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(.white)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(Color(white: 0.16))
+                        .clipShape(Capsule())
+                        .padding(.bottom, 12)
+                    }
+                    .allowsHitTesting(false)
+                }
             }
             .clipShape(RoundedRectangle(cornerRadius: 4))
         }
@@ -258,7 +297,7 @@ struct ContentView: View {
                 .stroke(green, lineWidth: 2)
             }
 
-            Text(isReady ? "• \(subjectName)" : subjectName)
+            Text(isReady ? "\u{2022} \(subjectName)" : subjectName)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(color)
                 .lineLimit(1)
@@ -370,7 +409,7 @@ struct ContentView: View {
     private var scanButtonFill: Color {
         switch phase {
         case .scanning: return Color(white: 0.16)
-        case .ready: return yellow.opacity(0.18)
+        case .ready: return Color(white: 0.16)
         default: return hasKey ? yellow : Color(white: 0.16)
         }
     }
@@ -387,11 +426,11 @@ struct ContentView: View {
 
     private var hintText: String {
         switch phase {
-        case .idle: return "Tap ✨ to scan a new scene"
+        case .idle: return "Tap \u{2728} to scan a new scene"
         case .scanning: return "Finding your shot..."
         case .guiding: return moveHint
-        case .framing: return "Centered — framing up..."
-        case .ready: return "Capture the \(subjectName)"
+        case .framing: return "Centered \u{2014} framing up..."
+        case .ready: return readyHint.isEmpty ? "capture the \(subjectName)" : readyHint
         }
     }
 
@@ -449,6 +488,8 @@ struct ContentView: View {
         scanToken = UUID()
         phase = .idle
         guide = nil
+        moveHint = ""
+        readyHint = ""
     }
 
     private func analyze() {
@@ -484,13 +525,12 @@ struct ContentView: View {
         let ny = CGFloat(min(max(g.y, 0.08), 0.92))
         let dx = nx - 0.5
         let dy = ny - 0.5
-        let dir: String
-        if abs(dx) > abs(dy) {
-            dir = dx > 0 ? "right" : "left"
-        } else {
-            dir = dy > 0 ? "down" : "up"
-        }
-        moveHint = "Move your phone \(dir)"
+        var parts: [String] = []
+        if abs(dx) > 0.08 { parts.append(dx > 0 ? "right" : "left") }
+        if abs(dy) > 0.08 { parts.append(dy > 0 ? "down" : "up") }
+        moveHint = parts.isEmpty ? "Stay right there" : "Move your phone " + parts.joined(separator: " & ")
+        let tip = g.tip.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        readyHint = tip.isEmpty ? "capture the \(g.subject)" : tip
         phase = .guiding
         let token = UUID()
         scanToken = token
@@ -499,7 +539,7 @@ struct ContentView: View {
             phase = .framing
             let z = CGFloat(min(max(g.zoom, 1.0), Double(camera.maxZoom)))
             zoom = max(z, camera.minZoom)
-            camera.setZoom(zoom)
+            camera.rampZoom(zoom)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 guard scanToken == token, phase == .framing else { return }
                 phase = .ready
