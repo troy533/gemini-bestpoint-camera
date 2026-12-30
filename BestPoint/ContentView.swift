@@ -7,6 +7,7 @@ enum AspectRatioOption: String, CaseIterable, Identifiable {
     case r3x4 = "3:4"
     case r1x1 = "1:1"
     case r16x9 = "16:9"
+    case r3x2 = "3:2"
 
     var id: String { rawValue }
 
@@ -17,6 +18,7 @@ enum AspectRatioOption: String, CaseIterable, Identifiable {
         case .r3x4: return 3.0 / 4.0
         case .r1x1: return 1.0
         case .r16x9: return 16.0 / 9.0
+        case .r3x2: return 3.0 / 2.0
         }
     }
 }
@@ -87,7 +89,7 @@ struct ContentView: View {
         }
         .fullScreenCover(isPresented: $showEditor, onDismiss: { resetScan() }) {
             if let img = editorImage {
-                EditorView(image: img, onSaved: { saved in
+                EditorView(image: img, focalMM: camera.focalLengthMM, zoomFactor: camera.currentZoomFactor, onSaved: { saved in
                     lastPhoto = saved
                     showSaved = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
