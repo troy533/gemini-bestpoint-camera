@@ -20,6 +20,18 @@ class CameraManager: NSObject, ObservableObject {
     @Published var maxZoom: CGFloat = 5
     @Published var statusMessage: String?
 
+    // Current zoom and an approximate 35mm-equivalent focal length for the stamp.
+    var currentZoomFactor: CGFloat {
+        device?.videoZoomFactor ?? 1
+    }
+
+    var focalLengthMM: Double {
+        guard let d = device else { return 26 }
+        let fov = Double(d.activeFormat.videoFieldOfView)
+        let base = fov > 0 ? 18.0 / tan(fov * .pi / 360.0) : 26.0
+        return base * Double(d.videoZoomFactor)
+    }
+
     override init() {
         super.init()
         NotificationCenter.default.addObserver(
