@@ -590,8 +590,15 @@ struct SettingsView: View {
                         .font(.footnote)
                         .foregroundColor(.secondary)
                 }
-                Section {
-                    Text("Get a free key at Google AI Studio (aistudio.google.com).")
+                Section("Where to get a key") {
+                    Link(destination: URL(string: "https://aistudio.google.com/apikey")!) {
+                        HStack {
+                            Text("Open Google AI Studio")
+                            Spacer()
+                            Image(systemName: "arrow.up.right.square")
+                        }
+                    }
+                    Text("Sign in with your Google account, tap Create API key, and copy the key here. The free tier is enough for this app.")
                         .font(.footnote)
                         .foregroundColor(.secondary)
                 }
