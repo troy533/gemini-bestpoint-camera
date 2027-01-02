@@ -27,6 +27,20 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             -derivedDataPath ./derived \
             clean build
+      - name: Ad-hoc sign
+        run: |
+          set -euo pipefail
+          APP=$(find ./derived -name "BestPoint.app" -type d | head -1)
+          echo "Found app: $APP"
+          cat > /tmp/ent.plist <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict><key>get-task-allow</key><true/></dict></plist>
+          EOF
+          codesign --force --sign - --timestamp=none --generate-entitlement-der --entitlements /tmp/ent.plist "$APP"
+          codesign -dv --verbose=2 "$APP" 2>&1 || true
+          codesign --verify --deep --strict "$APP"
+          otool -l "$APP/BestPoint" | grep -A2 LC_CODE_SIGNATURE
       - name: Package IPA
         run: |
           APP=$(find ./derived -name "BestPoint.app" -type d | head -1)
